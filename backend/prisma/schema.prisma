@@ -1,0 +1,115 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ServiceStatus {
+  PENDING
+  ACTIVE
+  PROVISIONING
+  FAILED
+  DRIFTED
+  DEGRADED
+}
+
+enum JobType {
+  PLAN
+  APPLY
+  DESTROY
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  SUCCESS
+  FAILED
+}
+
+enum AuditAction {
+  PROVISION
+  DESTROY
+  UPDATE
+  DRIFT_CHECK
+}
+
+model Service {
+  id               String        @id @default(uuid())
+  name             String        @unique
+  runtime          String
+  enableDatabase   Boolean       @default(false)
+  enableCache      Boolean       @default(false)
+  region           String        @default("us-east-1")
+  instanceType     String        @default("t3.small")
+  status           ServiceStatus @default(PENDING)
+  provisioningLock Boolean       @default(false)
+  configVersion    Int           @default(0)
+  configChecksum   String?
+  lastDriftCheckAt DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  provisioningJobs ProvisioningJob[]
+  auditLogs        AuditLog[]
+  sloConfig        SloConfig?
+
+  @@index([status])
+  @@index([name])
+  @@map("services")
+}
+
+model ProvisioningJob {
+  id            String    @id @default(uuid())
+  serviceId     String
+  type          JobType
+  status        JobStatus @default(PENDING)
+  logGroupName  String?
+  logStreamName String?
+  planHash      String?
+  attemptNumber Int       @default(1)
+  maxAttempts   Int       @default(3)
+  errorMessage  String?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([serviceId])
+  @@index([status])
+  @@map("provisioning_jobs")
+}
+
+model AuditLog {
+  id         String      @id @default(uuid())
+  userId     String
+  action     AuditAction
+  serviceId  String?
+  configDiff Json?
+  timestamp  DateTime    @default(now())
+
+  service Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+
+  @@index([serviceId])
+  @@index([userId])
+  @@index([timestamp])
+  @@map("audit_logs")
+}
+
+model SloConfig {
+  id                   String   @id @default(uuid())
+  serviceId            String   @unique
+  latencyThresholdMs   Int      @default(500)
+  errorRateThreshold   Float    @default(0.01)
+  breached             Boolean  @default(false)
+  lastEvaluatedAt      DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@map("slo_configs")
+}
